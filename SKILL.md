@@ -1,7 +1,7 @@
 ---
 # === ClawHub / Anthropic 兼容字段 ===
 name: quant-ad-incrementality
-description: 量化广告增量实验与产能决策系统。把「需求本体 → 提出假设 → 小范围测试 → 测量真实增量 → 按结果分配产能 → 失败档案」固化为可执行的决策纪律，用实验组/对照组回答「没有这次营销会少卖多少」，而非平台归因。当用户需要判断广告/投放/产品改动是否真的带来新增转化、计算 A/B 测试样本量、做显著性检验、决定扩量还是停止、判断是否值得进入样品与预售、评估客户调研满意度或合成评价可信度时触发。关键词：incrementality、增量实验、A/B 测试、样本量、z 检验、对照组、holdout、产能决策、SCALE/ITERATE/STOP、需求本体、双端挖掘、SSR、Likert PMF、满意度预测。不适用于：平台归因报表解读、纯创意文案生成、与实验无关的通用营销咨询。
+description: 量化广告增量实验与产能决策系统。把「需求本体 → 提出假设 → 小范围测试 → 测量真实增量 → 按结果分配产能 → 失败档案」固化为可执行的决策纪律，用实验组/对照组回答「没有这次营销会少卖多少」，而非平台归因。当用户需要判断广告/投放/产品改动是否真的带来新增转化、计算 A/B 测试样本量、做显著性检验、决定扩量还是停止、判断是否值得进入样品与预售、评估客户调研满意度或合成评价可信度时触发。关键词：incrementality、增量实验、A/B 测试、样本量、z 检验、对照组、holdout、产能决策、SCALE/ITERATE/STOP、需求本体、双端挖掘、SSR、Likert PMF、满意度预测、37% 理论、最优停止、秘书问题、1/e、选最优方案、减少测试。不适用于：平台归因报表解读、纯创意文案生成、与实验无关的通用营销咨询。
 # === Skillhub 平台字段（2026-07 起必需）===
 slug: quant-ad-incrementality-duckwolf
 displayName: 量化广告增量实验与产能决策系统
@@ -42,6 +42,7 @@ license: MIT
 7. **零幻觉**。每个数字必须来自统计引擎或脚本输出；无脚本、无数据时明确说明「无法验证」，不编造 p 值、样本量或置信区间。
 8. **快思维不覆盖硬规则**。Laya 类 System 1 只给概率信号；与硬规则冲突时标记 `overridden`，最终动作仍由硬规则决定。
 9. **合成评价不是真实证据**。LLM 生成的评价永不回写需求可信度，融合置信度额外乘 0.7 折扣。
+10. **37% 策略不夸大**。1/e 是经典约束下的最优、成功概率上限约 36.8%，不承诺一定找到最优解；它不替代 A/B 检验与五道门禁。
 
 ## 工作流决策树
 
@@ -51,6 +52,8 @@ license: MIT
 │    → 先走【需求本体】，补全定义，不要急着做实验
 ├─ 需求已定义，但不知道该生产什么
 │    → 走【双端挖掘】，产出机会分与四象限建议
+├─ 手上一批候选方案（创意/人群/报价），不想无休止测试
+│    → 走【37% 最优停止】：观察前 k 个建基准，超基准即拍板
 ├─ 已选定要测的答案（假设），要设计实验
 │    → 走【四步法】第 2 步：算样本量、设独立对照组
 ├─ 实验数据已拿到，要判断结果
@@ -60,6 +63,22 @@ license: MIT
 └─ 决策为 STOP / ITERATE
      → 写入失败档案，回到需求本体换假设
 ```
+
+## 37% 最优停止决策（少做测试、看准即拍板）
+
+广告主常在「再测一个」里无限循环。37% 理论（秘书问题）给出明确的停止规则：观察前 k 个候选（k/n → 1/e ≈ 36.8%）建立基准，之后遇到第一个**严格高于历史最高**的候选立即决策。用 SQLite 数据库记录观察期数据形成基准模型，让每次观察都为最终决策服务。
+
+调用 `scripts/optimal_stopping.py`：
+
+```bash
+python scripts/optimal_stopping.py k --n 1000 --json          # 观察 368 个（36.8%），成功概率 36.82%
+python scripts/optimal_stopping.py init --n 1000 --db data/stop.sqlite3
+python scripts/optimal_stopping.py observe --value 0.012 --label "创意A" --db data/stop.sqlite3
+python scripts/optimal_stopping.py decide --value 0.015 --label "创意K" --db data/stop.sqlite3 --json
+python scripts/optimal_stopping.py simulate --n 20 --trials 10000 --json   # seed=42 可复现
+```
+
+**必须如实披露的边界**：1/e 是经典约束（候选随机顺序、单次选择、不可回头、单一可比指标）下的最优，不保证一定找到最优解；成功概率上限约 36.8%（约 63.2% 概率拿不到全局最优，这是理论极限不是缺陷）。有限 n 的成功率从上方收敛（n=20 为 38.42%）。它不替代 A/B 统计检验——1/e 负责「从候选流里选一个」，A/B 负责「验证有没有因果增量」，五道门禁负责「是否扩量」。详见 `references/optimal-stopping.md`。
 
 ## 四步法工作流
 
@@ -140,6 +159,7 @@ Laya System 1 一次前向传播输出 `choice`（多选一）、`score`（等�
 | `scripts/incrementality.py` | 样本量、z 检验、CI、MDE、CUPED、五道门禁决策 | 仅标准库（纯 Python 实现正态 CDF/PPF） |
 | `scripts/demand_evidence.py` | 证据分级、需求完整性、状态机、假设草稿、机会分 | 仅标准库 |
 | `scripts/ssr_rate.py` | SSR 文本→Likert PMF、满意度摘要、保守融合 | 仅标准库（可选 sentence-transformers） |
+| `scripts/optimal_stopping.py` | 37% 最优停止：候选库建基准、超基准即决策、1/e 模拟 | 仅标准库（SQLite） |
 
 所有脚本零外部依赖即可运行，`--help` 查看用法，`--json` 输出结构化结果供程序消费。
 
@@ -148,3 +168,4 @@ Laya System 1 一次前向传播输出 `choice`（多选一）、`score`（等�
 - `references/four-step-discipline.md` — 四步法、两个纪律、五道门禁的完整判据与例子。
 - `references/demand-and-mining.md` — 需求本体论、双端挖掘、机会分四象限的规则细节。
 - `references/ssr-hybrid.md` — SSR 公式、LLM/Laya 混合预测、降级与诚实边界。
+- `references/optimal-stopping.md` — 37% 理论、数据库基准模型、广告场景映射与适用边界。
